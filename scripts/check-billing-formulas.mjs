@@ -87,6 +87,12 @@ const keyFor = (g, field) => `${g.baseLabel} › ${g.tableLabel} › ${field}`;
  * refers to fields as {fldXXXXXXXXXXXXXX}, so a test looking for {Will Push to Next Month} finds
  * nothing in the raw form and misfires on a perfectly good formula.
  */
+// Every Rehearsals date slot the rehearsal counts must test (see 'all 19 slots are counted').
+const BILLED_SLOTS = [
+  ...Array.from({ length: 18 }, (_, i) => `week ${i + 1} date`),
+  'half-term date',
+];
+
 const INVARIANTS = [
   {
     key: 'SV Membership Base › Signup Queue › Billing Anchor Rehearsals Left Multiplier',
@@ -151,13 +157,16 @@ const INVARIANTS = [
       },
       {
         key,
-        name: 'all 12 slots are counted',
-        test: (f) => (f.match(/>=\s*NOW\(\)/g) || []).length === 12,
-        why: 'The formula must test {week 1 date} through {week 11 date} plus {half-term date} — '
-           + 'twelve slots. A missing one is invisible in the output (the count is simply lower) '
-           + 'and under-charges every member at a choir whose rehearsal falls in that slot. Week 11 '
-           + 'is populated for only one choir of 72 but is kept deliberately: if a date is there it '
-           + 'is a real rehearsal.',
+        name: 'all 19 slots are counted',
+        test: (f) => BILLED_SLOTS.every((slot) => new RegExp(`\\{${slot}\\}\\s*>=\\s*NOW\\(\\)`).test(f))
+          && (f.match(/>=\s*NOW\(\)/g) || []).length === BILLED_SLOTS.length,
+        why: 'The formula must test {week 1 date} through {week 18 date} plus {half-term date} — '
+           + 'nineteen slots, each by name. A missing one is invisible in the output (the count is '
+           + 'simply lower) and under-charges every member at a choir whose rehearsal falls in that '
+           + 'slot. Week 11 is populated for few choirs but is kept deliberately: if a date is there '
+           + 'it is a real rehearsal. Weeks 12–18 were added 20 Nov 2026 for 16-rehearsal semesters '
+           + '(Melbourne 2027: weeks 1–4, 6–10 and 12–18); UK records leave them empty, so a UK '
+           + 'count is unchanged (all 66 current choirs checked identical before and after).',
       },
     ];
   }),

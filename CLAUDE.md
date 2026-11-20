@@ -734,7 +734,7 @@ SV Membership would miss the field that actually decides the number.
 Compares on **field ids**, so a rename is not a false positive; displays field **names**, so the
 diff is readable. **10 shape invariants** encode failures this logic has actually had — tier-5
 SWITCH present, no weeks-elapsed decay, Will Push above the pro-rata tiers, `< 3` not `< 2`, and
-per rehearsal count: counts from `NOW()` not midnight, half-term IS counted, all 12 slots present.
+per rehearsal count: counts from `NOW()` not midnight, half-term IS counted, all 19 slots present (weeks 1–18 + half-term; 12–18 added 20 Nov 2026 for Melbourne's 16-rehearsal semesters).
 `--update` refuses to approve a formula that breaks one. Fails **closed** on confirmed drift,
 **open** on a missing key or unreachable Airtable, so a blip never blocks an unrelated deploy.
 
