@@ -6,12 +6,13 @@
   "license": "ISC",
   "scripts": {
     "dev": "next dev",
-    "prebuild": "npm run check:billing && npm run check:firstcharge",
+    "prebuild": "npm run check:billing && npm run check:firstcharge && npm run check:checkoutcopy",
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
     "check:billing": "node scripts/check-billing-formulas.mjs",
-    "check:firstcharge": "TZ=UTC node scripts/check-first-charge.mjs"
+    "check:firstcharge": "TZ=UTC node scripts/check-first-charge.mjs",
+    "check:checkoutcopy": "node scripts/check-checkout-copy.mjs"
   },
   "dependencies": {
     "airtable": "^0.12.2",

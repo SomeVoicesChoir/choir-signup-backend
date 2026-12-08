@@ -3,6 +3,7 @@ import Stripe from 'stripe';
 import Airtable from 'airtable';
 import { resolveDiscountCode } from '../../lib/discountCodes.js';
 import { firstChargeFor } from '../../lib/firstCharge.js';
+import { codeOnFirstMonthly, initialPaymentDescription, submitMessage } from '../../lib/checkoutCopy.js';
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
 const app_url = process.env.APP_URL || 'https://choir-signup-backend-atuj.vercel.app';
@@ -129,8 +130,6 @@ export default async function handler(req, res) {
     // Split the one figure people actually care about into its two parts, so the
     // line items can say what each is for instead of repeating one long string.
     const choirName = record.fields['Choir Name'] || 'Some Voices';
-    const sym = currency === 'eur' ? '€' : '£';
-    const fmt = (pence) => sym + (Number(pence || 0) / 100).toFixed(2);
     const activationFee = Number(record.fields['Activation Fee'] || 0);
     const rehearsalPortion = Math.max(0, amount - activationFee);
     const monthlyAmount = Number(record.fields['Monthly Subscription Cost (inc Discount)']) || price.unit_amount;
@@ -169,6 +168,9 @@ export default async function handler(req, res) {
       year: 'numeric',
     });
 
+    // Everything our two sentences on the checkout page are built from (lib/checkoutCopy.js).
+    const copy = { currency, amount, rehearsalPortion, activationFee, monthlyAmount, joinMonth, trialEndReadable };
+
     // Create a subscription session
     const sessionConfig = {
       customer: finalCustomerId,
@@ -189,9 +191,7 @@ export default async function handler(req, res) {
               // Name deliberately unchanged: it lands on the Stripe invoice line that
               // Zapier forwards to Xero, so it may be matched on downstream.
               name: `${record.fields['Choir Name'] || ''} - Initial Payment`,
-              description: rehearsalPortion > 0
-                ? `Rehearsals for the rest of ${joinMonth} ${fmt(rehearsalPortion)}, plus a one-off ${fmt(activationFee)} activation fee.`
-                : `One-off ${fmt(activationFee)} activation fee. Your first monthly payment is ${fmt(monthlyAmount)} on ${trialEndReadable}.`,
+              description: initialPaymentDescription(copy),
             },
           },
           quantity: 1,
@@ -211,9 +211,7 @@ export default async function handler(req, res) {
           // Lead with what they pay, then head off the "free" badge above. Stripe
           // renders any trial_end as "N days free" and gives us no way to relabel
           // it, so the wait until the first monthly payment has to be named here.
-          message: `You'll pay ${fmt(amount)} today${rehearsalPortion > 0
-            ? ` — ${fmt(rehearsalPortion)} for the rest of ${joinMonth}, plus a one-off ${fmt(activationFee)} activation fee`
-            : ` — a one-off ${fmt(activationFee)} activation fee`}. Your ${fmt(monthlyAmount)} monthly payments then start on ${trialEndReadable}. Stripe shows that gap as "free" above — it isn't a free trial, just the wait until your first monthly payment date.`
+          message: submitMessage(copy),
         }
       },
       automatic_tax: { enabled: true },
@@ -271,6 +269,22 @@ export default async function handler(req, res) {
       // the choice between them could be got wrong.
       sessionConfig.discounts = [resolved.discount];
       console.log(`Applied ${resolved.kind} to checkout: ${resolved.code} (${resolved.describe})`);
+
+      // WORDING ONLY. A fixed amount off the first MONTHLY payment changes nothing today, so
+      // without this the page still quotes the full monthly price and the code looks as if it
+      // did not work (reported 8 Dec 2026, LEHAVRE10). A coupon that cannot be read leaves the
+      // wording as it was: copy must never cost a signup.
+      try {
+        const coupon = await stripe.coupons.retrieve(resolved.couponId, { expand: ['applies_to'] });
+        const code = codeOnFirstMonthly({ coupon, productId, monthlyPrice: price.unit_amount, currency });
+        if (code) {
+          sessionConfig.custom_text.submit.message = submitMessage({ ...copy, code });
+          const initial = sessionConfig.line_items.find((l) => l.price_data);
+          if (initial) initial.price_data.product_data.description = initialPaymentDescription({ ...copy, code });
+        }
+      } catch (err) {
+        console.error('[checkout copy] coupon read failed, wording left as it was:', err.message);
+      }
     }
 
     console.log('Creating Stripe Checkout session with config:', sessionConfig);
