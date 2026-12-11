@@ -36,8 +36,8 @@
     "table": "tblNHlZ2u3C65XuW7",
     "id": "fldZX6apL8enQhKAw",
     "type": "formula",
-    "formula": "IF({fldUjAVf8GWDZv2z6} < 3, \"Yes\", \"No\")",
-    "sha": "966dd61812bf4af6"
+    "formula": "IF( {fldUjAVf8GWDZv2z6} < 3, IF( AND( {fldLeRr3AuIPZRvDU} != \"\", IS_BEFORE( {fldQvONHwLKDQRj6R}, DATETIME_PARSE({fldLeRr3AuIPZRvDU}, 'YYYY-MM-DD') ) ), \"No\", \"Yes\" ), \"No\" )",
+    "sha": "066e4f589695155e"
   },
   "SV Membership Base › Signup Queue › Skip Next Month": {
     "base": "appgeAZX8ydvde5th",
@@ -60,8 +60,8 @@
     "table": "tblNHlZ2u3C65XuW7",
     "id": "fldQvONHwLKDQRj6R",
     "type": "formula",
-    "formula": "DATETIME_PARSE( YEAR(TODAY()) & \"-\" & IF( {fldPlrxmFQOlE7L13} = \"Yes\", MONTH(TODAY()) + 2, IF( DAY(TODAY()) >= {fldBP82yfJVR0zlEn}, MONTH(TODAY()) + 1, MONTH(TODAY()) ) ) & \"-\" & {fldBP82yfJVR0zlEn}, 'YYYY-M-D' )",
-    "sha": "23d8fa28401ae1a8"
+    "formula": "DATEADD( DATETIME_PARSE( DATETIME_FORMAT(TODAY(), 'YYYY-MM') & \"-\" & {fldBP82yfJVR0zlEn}, 'YYYY-MM-D' ), IF( {fldPlrxmFQOlE7L13} = \"Yes\", 2, IF( DAY(TODAY()) >= {fldBP82yfJVR0zlEn}, 1, 0 ) ), 'months' )",
+    "sha": "166e31f9577fc803"
   },
   "SV Membership Base › Signup Queue › Next Rehearsal Date": {
     "base": "appgeAZX8ydvde5th",

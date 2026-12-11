@@ -19,14 +19,25 @@
  *  D. Never earlier than the term's first billing date, and always ≥ 48h away (Stripe's minimum).
  *  E. THE GOLDEN RULE — the up-front charge and the first monthly charge must agree. A mirror of
  *     the live Airtable formulas decides which tier the initial invoice used; a deferral may only
- *     follow tier 3 (activation fee only) or tier 2 (a full month up front). Never tier 4/5: those
- *     mean the term is already billing, and deferring there would under-charge.
+ *     follow tier 3 (activation fee only). Never tier 2, 4 or 5: each of those takes a month up
+ *     front or means the term is already billing.
+ *  F. AN UP-FRONT MONTH IS ONE THAT IS OWED. Tier 2 (a full month taken at signup because the
+ *     billing day is too close for Stripe) only ever stands in for a billing date on or after the
+ *     term's first one, and the first monthly charge is then exactly one month after it.
+ *     Until Dec 2026 {Will Push to Next Month} ignored the term: somebody joining on the 13th or
+ *     14th (or in a month's last two days) at a choir whose term started billing a month or more
+ *     later paid a full month up front and a full month again on the term's first billing date.
+ *  G. A MONTH THE 48-HOUR RULE JUMPS OVER IS PAID UP FRONT. Whenever the code moves the first
+ *     charge on a month because the billing day is under 48 hours away, and that billing day is
+ *     on or after the term's first one, the initial invoice is tier 2. Until Dec 2026 {Next
+ *     Billing Date (Before Push)} built the month as MONTH(TODAY()) + 1, which is month 13 in
+ *     December: the date failed, the push never fired, and a 1st-of-the-month payer joining on 30
+ *     or 31 December was never charged for January.
+ *     (Not asserted while {Skip Next Month} is "Yes": skipping a month with no rehearsal in it is
+ *     that field's purpose.)
  *
- *     ⚠️ Tier 2 + deferral is a KNOWN PRE-EXISTING over-charge, reported in the summary line: a
- *     signup within 2 days of a 1st/15th, at a choir whose term starts billing a month or more
- *     later, pays a full month up front because {Will Push} sits above tier 3 in the formula. The
- *     legacy code then charged them AGAIN the following month; the deferral removes that second
- *     month, it does not create the first. Fixing the first is an Airtable formula change.
+ * The mirror below is the formulas AS PASTED IN DEC 2026. `npm run check:billing` is what proves
+ * Airtable still holds them.
  */
 
 import { legacyFirstCharge, firstChargeFor, parseTermAnchor, monthsBetween } from '../lib/firstCharge.js';
@@ -56,7 +67,7 @@ function ORIGINAL(billing_date, skipNextMonth, now) {
   return Math.floor(billingDate.getTime() / 1000);
 }
 
-// ── Mirror of the live Signup Queue formulas (read 2 Nov 2026), for assertion E only.
+// ── Mirror of the live Signup Queue formulas (Dec 2026), for assertions E, F and G.
 const ymd = (d) => d.toISOString().slice(0, 10);
 const midnight = (d) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
 /** {First Term Anchor}: the 1st/15th of week 1's month, +1 month when week 1 is in April. */
@@ -72,18 +83,29 @@ function airtableTier({ now, week1, nextRehearsal, day }) {
     return diff === 0 || diff === 1;
   };
   const skip = nextRehearsal && !sameOrNext(nextRehearsal) ? 'Yes' : 'No';
-  // {Next Billing Date (Before Push)} — month overflow (13, 14) modelled as rolling into next year.
+  // {Next Billing Date (Before Push)}: this month's billing day, moved on with DATEADD, so
+  // December rolls into January (Date.UTC rolls a month past 11 the same way).
   const m = today.getUTCMonth() + (skip === 'Yes' ? 2 : (today.getUTCDate() >= day ? 1 : 0));
   const nextBilling = new Date(Date.UTC(today.getUTCFullYear(), m, day));
   const days = Math.round((nextBilling - today) / 86400000);
-  const willPush = days < 3;
+  // {Will Push to Next Month}: too close for Stripe AND a billing date the term covers.
+  const fta = week1 ? ftaFor(week1, day) : '';
+  const willPush = days < 3 && !(fta && ymd(nextBilling) < fta);
   let tier;
   if (!week1) tier = 1;
   else if (willPush) tier = 2;
   else if (ymd(today) < ftaFor(week1, day)) tier = 3;
   else if (today < week1) tier = 4;
   else tier = 5;
-  return { tier, skip };
+  return { tier, skip, nextBilling };
+}
+
+/** The billing day the code aims at before its 48-hour rule, and whether that rule moves it on. */
+function beforeTheBump(day, skip, now) {
+  const next = now.getDate() >= day || skip === 'Yes';
+  const aimed = new Date(now.getFullYear(), now.getMonth() + (next ? 1 : 0), day);
+  const gap = aimed.getTime() - now.getTime();
+  return { aimed, bumped: gap < 48 * 3600 * 1000, onTheLine: gap === 48 * 3600 * 1000 };
 }
 
 const failures = {};
@@ -99,7 +121,7 @@ const iso = (s) => new Date(s * 1000).toISOString().slice(0, 16);
 
 const START = Date.UTC(2026, 0, 1), END = Date.UTC(2028, 0, 1);
 const STEP = 3 * 3600 * 1000;
-let deferrals = 0, tier2WithDeferral = 0;
+let deferrals = 0, upFrontMonths = 0, onTheLine = 0;
 
 for (let t = START; t < END; t += STEP) {
   const now = new Date(t);
@@ -120,7 +142,7 @@ for (let t = START; t < END; t += STEP) {
       const week1 = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + k, 18));
       // Mid-term the next rehearsal is next week; before the term it is week 1 itself.
       const nextRehearsal = week1 > now ? week1 : new Date(t + 7 * 86400000);
-      const { tier, skip } = airtableTier({ now, week1, nextRehearsal, day });
+      const { tier, skip, nextBilling } = airtableTier({ now, week1, nextRehearsal, day });
       const fta = ftaFor(week1, day);
       const anchor = parseTermAnchor(fta);
       const orig = ORIGINAL(String(day), skip, now);
@@ -140,13 +162,27 @@ for (let t = START; t < END; t += STEP) {
         deferrals++;
         checks++;
         // Tier 3 = activation fee only: the deferral is exactly what tier 3 promised.
-        // Tier 2 = a FULL month up front (Will Push sits above tier 3 in the formula). That
-        // member still pays from the term anchor on, so nothing is under-charged — they are
-        // one month OVER, which is pre-existing (the legacy code charged them a further month
-        // on top) and reduced, not caused, by deferring. Counted and reported, not failed.
-        // Tiers 4/5 would mean the term is already billing — a deferral there is the bug.
-        if (tier === 2) tier2WithDeferral++;
-        else if (tier !== 3) fail('E deferral only ever follows tier 3 (or tier 2\'s full month)', ctx());
+        // Tier 2 = a FULL month up front, so a deferral beside it is a month paid twice (the
+        // 13th/14th over-charge). Tiers 4/5 mean the term is already billing.
+        if (tier !== 3) fail('E deferral only ever follows tier 3', ctx());
+      }
+
+      // F and G. One instant is left out of both: exactly 48 hours before the billing day, to the
+      // millisecond, Airtable counts 2 days (push) while the code's `<` does not move the date.
+      const bump = beforeTheBump(day, skip, now);
+      if (bump.onTheLine) onTheLine++;
+      else {
+        if (tier === 2) {
+          upFrontMonths++;
+          checks += 2;
+          if (ymd(nextBilling) < fta) fail('F an up-front month is never one before the term bills', ctx());
+          const monthAfter = Date.UTC(nextBilling.getUTCFullYear(), nextBilling.getUTCMonth() + 1, day) / 1000;
+          if (r.trialEnd !== monthAfter) fail('F after an up-front month, the next charge is one month on', ctx());
+        }
+        if (skip === 'No' && bump.bumped && ymd(bump.aimed) >= fta) {
+          checks++;
+          if (tier !== 2) fail('G a month the 48-hour rule jumps over is paid up front', ctx());
+        }
       }
       // The converse: tier 3 promises "the monthly charges cover everything" — so the first
       // monthly charge must not fall before the term starts billing. This is the bug being fixed.
@@ -186,7 +222,7 @@ for (const [input, ok] of [['2027-01-01', true], [['2027-01-15'], true], ['', fa
 }
 
 const names = Object.keys(failures);
-console.log(`\n${checks.toLocaleString()} checks · ${deferrals.toLocaleString()} deferred cases · tier 2 alongside a deferral: ${tier2WithDeferral}`);
+console.log(`\n${checks.toLocaleString()} checks · ${deferrals.toLocaleString()} deferred cases · ${upFrontMonths.toLocaleString()} up-front months, every one owed · ${onTheLine.toLocaleString()} left out on the 48-hour line`);
 if (!names.length) {
   console.log('✅ first-charge: every assertion holds.\n');
   process.exit(0);

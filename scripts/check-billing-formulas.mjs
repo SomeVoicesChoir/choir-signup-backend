@@ -129,6 +129,28 @@ const INVARIANTS = [
        + 'real hours — below Stripe\'s 48-hour trial_end minimum. < 3 is what keeps Airtable\'s '
        + 'charge aligned with getBillingAnchorTimestamp()\'s bump.',
   },
+  {
+    key: 'SV Membership Base › Signup Queue › Will Push to Next Month',
+    name: 'an up-front month is only taken for a billing date the term covers',
+    test: (f) => /\{First Term Anchor\}/.test(f) && /IS_BEFORE\(\s*\{Next Billing Date \(Before Push\)\}/.test(f),
+    why: 'Tier 2 takes a full month at signup because the billing day is too close for Stripe. '
+       + 'That is only right when the billing day being stood in for is on or after the term\'s '
+       + 'first one. Until Dec 2026 the formula was just `{Days Until Billing} < 3`, so somebody '
+       + 'joining on the 13th or 14th (or in a month\'s last two days) at a choir whose term '
+       + 'started billing a month or more later paid a full month up front AND a full month on '
+       + 'the term\'s first billing date. check:firstcharge (F) proves the rule; this proves '
+       + 'Airtable still holds it.',
+  },
+  {
+    key: 'SV Membership Base › Signup Queue › Next Billing Date (Before Push)',
+    name: 'the month is moved on with DATEADD, never by adding to MONTH(TODAY())',
+    test: (f) => /DATEADD\(/.test(f) && !/MONTH\(\s*TODAY\(\)\s*\)\s*\+/.test(f),
+    why: '`MONTH(TODAY()) + 1` is month 13 in December (and + 2 is 13 or 14 from November), which '
+       + 'is not a date: the field errors, {Days Until Billing} is NaN, {Will Push to Next Month} '
+       + 'reads "No", and a 1st-of-the-month payer joining on 30 or 31 December pays the '
+       + 'activation fee only while the code moves their first charge to 1 February. January is '
+       + 'never charged. Read on live rows 11 Dec 2026: every row on billing day 1 held an error.',
+  },
   // The rehearsal counts: the N that the pro-rata SWITCHes on.
   ...['Rehearsals to 1st', 'Rehearsals to 15th'].flatMap((field) => {
     const key = `Choirs › Rehearsals › ${field}`;

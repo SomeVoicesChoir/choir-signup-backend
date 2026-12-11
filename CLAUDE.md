@@ -169,10 +169,19 @@ each charged a month before their choir had a rehearsal.
   backend stamps `metadata.deferredMonths`; sv-app's `/api/cron/deferred-discounts`
   (`DEFERRED_DISCOUNT_EXTEND_ENABLED`) restores exactly the same number of discounted charges.
   Not done here: `stripe-webhook.js` is NOT registered in Stripe (only Zapier's are).
-- ⚠️ **Known, pre-existing, not fixed:** tier 2 (`Will Push`) sits above tier 3, so a signup within
-  2 days of a 1st/15th at a choir whose term bills a month or more later pays a full month up
-  front it doesn't owe. The legacy code then charged a further month on top; the deferral
-  removes that second one. Removing the first is an Airtable formula change.
+- **An up-front month is only ever one that is owed (Dec 2026).** `{Will Push to Next Month}` is
+  "Yes" only when the billing day is under 3 days away AND that billing day is on or after
+  `{First Term Anchor}`. Before, it was just `< 3`: a signup on the 13th/14th (or in a month's last
+  two days) at a choir whose term bills a month or more later paid a full month up front and a
+  full month again on the term's first billing date. Tier 2 still sits above tier 3 in the
+  multiplier; the field itself now says no. `check:firstcharge` F proves the rule,
+  `check:billing` proves Airtable holds it.
+- **`{Next Billing Date (Before Push)}` moves the month on with DATEADD (Dec 2026).** It used to
+  build `MONTH(TODAY()) + 1`, which is month 13 in December: the field errored on every row paying
+  on the 1st, the push never fired, and a joiner on 30 or 31 December was never charged for
+  January (the code still moved their first charge to 1 February). `check:firstcharge` G.
+  ⚠️ `{Skip Next Month} = "Yes"` still adds 2 months here while the code adds 1; a skipped month
+  is never charged up front, by design.
 
 **The golden rule:** Both paths must agree. If the code pushes the first invoice further out, Airtable must charge enough in the initial payment to cover that period. The `< 3` day threshold in Airtable and the 48-hour check in code are aligned to ensure this.
 

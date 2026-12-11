@@ -71,5 +71,31 @@ eq('zero amount', ask({ ...scoped, amount_off: 0 }), null);
 eq('no product id', ask(scoped, { productId: '' }), null);
 eq('unreadable monthly price', ask(scoped, { monthlyPrice: undefined }), null);
 
+// ── 4. each currency is written with its own sign ────────────────────────────
+// Until Dec 2026 everything but the euro got "£": a Melbourne joiner would have read "£90.00"
+// beside a charge taken in Australian dollars.
+const aud = { currency: 'aud', amount: 300, rehearsalPortion: 0, activationFee: 300, monthlyAmount: 9000, joinMonth: 'December', trialEndReadable: '1 February 2027' };
+eq('aud: description',
+  initialPaymentDescription(aud),
+  'One-off A$3.00 activation fee. Your first monthly payment is A$90.00 on 1 February 2027.');
+eq('aud: message',
+  submitMessage(aud),
+  'You\'ll pay A$3.00 today — a one-off A$3.00 activation fee. Your A$90.00 monthly payments then start on 1 February 2027. Stripe shows that gap as "free" above — it isn\'t a free trial, just the wait until your first monthly payment date.');
+const audMid = { ...aud, amount: 4800, rehearsalPortion: 4500, joinMonth: 'March', trialEndReadable: '1 April 2027' };
+const audCode = codeOnFirstMonthly({ coupon: { amount_off: 1000, currency: 'aud', duration: 'once', applies_to: { products: [PRODUCT] } }, productId: PRODUCT, monthlyPrice: 9000, currency: 'aud' });
+for (const [name, text] of [
+  ['aud description', initialPaymentDescription(aud)], ['aud message', submitMessage(aud)],
+  ['aud mid-term description', initialPaymentDescription(audMid)], ['aud mid-term message', submitMessage(audMid)],
+  ['aud description with a code', initialPaymentDescription({ ...aud, code: audCode })], ['aud message with a code', submitMessage({ ...aud, code: audCode })],
+]) {
+  eq(`${name}: no pound or euro sign`, /[£€]/.test(text), false);
+  eq(`${name}: every figure is in A$`, (text.match(/\d+\.\d\d/g) || []).length, (text.match(/A\$\d+\.\d\d/g) || []).length);
+}
+eq('aud with a code: the real first monthly payment', submitMessage({ ...aud, code: audCode }).includes('A$80.00 for the first one (your code takes A$10.00 off it), then A$90.00 a month'), true);
+eq('the currency is matched whatever its case', submitMessage({ ...aud, currency: 'AUD' }), submitMessage(aud));
+eq('gbp is still pounds', initialPaymentDescription({ ...aud, currency: 'gbp' }).startsWith('One-off £3.00'), true);
+const chf = submitMessage({ ...aud, currency: 'chf' });
+eq('a currency with no sign listed shows its code, never a pound sign', [chf.includes('CHF 3.00') && chf.includes('CHF 90.00'), /[£€]|A\$/.test(chf)], [true, false]);
+
 if (failed) { console.error(`\ncheck:checkoutcopy ✗ ${failed} failed, ${passed} passed`); process.exit(1); }
 console.log(`check:checkoutcopy ✓ ${passed} cases`);
