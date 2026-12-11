@@ -4,7 +4,7 @@ import Airtable from 'airtable';
 import { resolveDiscountCode } from '../../lib/discountCodes.js';
 import { firstChargeFor } from '../../lib/firstCharge.js';
 import { codeOnFirstMonthly, initialPaymentDescription, submitMessage } from '../../lib/checkoutCopy.js';
-import { planIntroOffer, introCouponProblem, introCopy } from '../../lib/introOffer.js';
+import { planIntroOffer, introCouponProblem, introCopy, planIntroJoining, introJoiningAmount } from '../../lib/introOffer.js';
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
 const app_url = process.env.APP_URL || 'https://choir-signup-backend-atuj.vercel.app';
@@ -308,6 +308,47 @@ export default async function handler(req, res) {
           problem = `coupon ${plan.couponId} could not be read: ${err.message}`;
         }
       }
+      // ── Today's joining payment at the same price. It can hold a month, or part of one, of
+      // membership, and the coupon cannot reach it (an ad-hoc line), so without this a 30 January
+      // joiner pays the full price up front for the February a 20 January joiner gets at the
+      // introductory one. Rule and reasons: planIntroJoining (lib/introOffer.js).
+      let joiningAmount = null;
+      const initialLine = sessionConfig.line_items.find((l) => l.price_data);
+      const joiningMultiplier = record.fields['Billing Anchor Rehearsals Left Multiplier'];
+      if (!problem) {
+        const joining = planIntroJoining({
+          metadata: product?.metadata,
+          now: nowSeconds,
+          amount,
+          activationFee,
+          multiplier: joiningMultiplier,
+          willPush: record.fields['Will Push to Next Month'],
+          nextBillingDate: Date.parse(record.fields['Next Billing Date (Before Push)']) / 1000,
+        });
+        if (joining.action === 'refuse') {
+          problem = joining.reason;
+        } else if (joining.action === 'reduce') {
+          try {
+            // Every coupon of one offer takes the same amount off, so the monthly plan's coupon
+            // (already read and checked) answers; otherwise read one for the amount alone.
+            let coupon = introCoupon;
+            if (!coupon) {
+              coupon = await stripe.coupons.retrieve(joining.couponId, { expand: ['applies_to'] });
+              problem = introCouponProblem({ coupon, plan: joining, productId, currency, now: nowSeconds });
+            }
+            if (!problem) {
+              const lower = introJoiningAmount({ coupon, amount, activationFee, multiplier: joiningMultiplier });
+              if (!lower.ok) problem = lower.reason;
+              else if (!initialLine) problem = 'no joining line to bring down';
+              else joiningAmount = lower;
+            }
+          } catch (err) {
+            problem = `coupon ${joining.couponId} could not be read: ${err.message}`;
+          }
+        } else {
+          console.log(`[intro offer] ${choirName}: joining payment as priced, ${joining.reason}`);
+        }
+      }
       if (problem) {
         console.error(`[intro offer] ${choirName}: signup refused, ${problem}`);
         return res.status(503).json({
@@ -315,19 +356,28 @@ export default async function handler(req, res) {
           code: 'INTRO_OFFER_UNAVAILABLE',
         });
       }
+      // What the two sentences are built from, with today's lower figure when there is one.
+      let say = copy;
+      if (joiningAmount) {
+        initialLine.price_data.unit_amount = joiningAmount.amount;
+        say = { ...copy, amount: joiningAmount.amount, rehearsalPortion: joiningAmount.amount - activationFee, introJoining: true };
+        // Shared object: lands on the session and on the subscription. Airtable's
+        // {Total Cost Initial Invoice} still shows the first figure; this is the record of why.
+        metadata.introJoining = `joining payment ${amount} -> ${joiningAmount.amount}; ${joiningAmount.off} off (x${joiningMultiplier})`;
+        console.log(`[intro offer] ${choirName}: ${metadata.introJoining}`);
+      }
+      let intro = null;
       if (plan.action === 'apply') {
         sessionConfig.discounts = [{ coupon: introCoupon.id }];
-        // Shared object: lands on the session and on the subscription.
         metadata.introOffer = `ends ${plan.endsOn}; ${plan.payments} payment(s); ${plan.months}-month coupon`;
-        const intro = introCopy({ coupon: introCoupon, plan, monthlyPrice: price.unit_amount });
-        if (intro) {
-          sessionConfig.custom_text.submit.message = submitMessage({ ...copy, intro });
-          const initial = sessionConfig.line_items.find((l) => l.price_data);
-          if (initial) initial.price_data.product_data.description = initialPaymentDescription({ ...copy, intro });
-        }
+        intro = introCopy({ coupon: introCoupon, plan, monthlyPrice: price.unit_amount });
         console.log(`[intro offer] ${choirName}: ${plan.months}-month coupon ${introCoupon.id}, ${plan.payments} payment(s) before ${plan.endsOn}`);
       } else {
         console.log(`[intro offer] ${choirName}: ${plan.reason}`);
+      }
+      if (intro || joiningAmount) {
+        sessionConfig.custom_text.submit.message = submitMessage({ ...say, intro });
+        if (initialLine) initialLine.price_data.product_data.description = initialPaymentDescription({ ...say, intro });
       }
     }
 

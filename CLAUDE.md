@@ -200,9 +200,26 @@ each charged a month before their choir had a rehearsal.
     on the product but can't be given exactly (unreadable metadata, a missing or wrong coupon).
     An offer that is over, or a first payment after its end, is simply not given.
   - ⚠️ **A typed code stands in its place**: Checkout takes one discount.
-  - ⚠️ **Today's joining payment is not discounted.** The coupons name the membership product and
-    the joining line is ad-hoc. So a part-month or up-front month in `{Total Cost Initial Invoice}`
-    is still priced on the full monthly price; changing that is an Airtable formula change.
+  - **Today's joining payment follows the same price, in checkout, not in Airtable**
+    (`planIntroJoining` / `introJoiningAmount`). The coupons name the membership product and the
+    joining line is ad-hoc, so Stripe never discounts it; but it can hold a month or part of one
+    (`{unit} x {Billing Anchor Rehearsals Left Multiplier}`). Left alone, a 30 January joiner paid
+    A$90 up front for the February a 20 January joiner gets at A$80. Checkout takes
+    `ROUND(amount_off x multiplier)` off the line when the month it pays for is inside the offer:
+    `{Will Push to Next Month}` = "Yes" → `{Next Billing Date (Before Push)}` is before the end;
+    otherwise (the rest of this month's rehearsals) → the offer is still running. Never the
+    activation fee.
+    - ⚠️ **Airtable holds no copy of the offer, so `{Total Cost Initial Invoice}` still shows the
+      full-price figure on these rows.** What was charged is Stripe's invoice (and
+      `{Initial Charge Paid}`, which sv-app reconciles from it); why is on the subscription's
+      `metadata.introJoining` ("joining payment 9300 -> 8300; 1000 off (x1)"). sv-app's signup
+      audit compares Airtable with Airtable, so it raises nothing.
+    - ⚠️ It reads three live formula fields off the row (the multiplier, `{Will Push to Next
+      Month}`, `{Next Billing Date (Before Push)}`). A month in the total with a multiplier that
+      is not 0.25 / 0.5 / 0.75 / 1, or a pushed row with no billing date, REFUSES the signup like
+      the rest of the offer. Renaming one of those fields refuses every joiner of an offer choir
+      whose total holds a month.
+    - With a typed code the joining payment stays as Airtable priced it, like the monthly offer.
   - ⚠️ A checkout opened on the day before a billing day and paid after midnight UTC gets one
     more discounted payment than the page said. Never one fewer.
   - sv-app's deferred-discount job must leave these coupons alone (it keeps a COUNT; this is a
