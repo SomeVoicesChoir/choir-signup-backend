@@ -4,6 +4,7 @@ import Airtable from 'airtable';
 import { resolveDiscountCode } from '../../lib/discountCodes.js';
 import { firstChargeFor } from '../../lib/firstCharge.js';
 import { codeOnFirstMonthly, initialPaymentDescription, submitMessage } from '../../lib/checkoutCopy.js';
+import { planIntroOffer, introCouponProblem, introCopy } from '../../lib/introOffer.js';
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
 const app_url = process.env.APP_URL || 'https://choir-signup-backend-atuj.vercel.app';
@@ -284,6 +285,49 @@ export default async function handler(req, res) {
         }
       } catch (err) {
         console.error('[checkout copy] coupon read failed, wording left as it was:', err.message);
+      }
+    }
+
+    // ── The choir's introductory price (lib/introOffer.js), given to everybody who joins while it
+    // runs and types no code. Checkout takes ONE discount, so a typed code stands in its place.
+    //
+    // ⚠️ Like a typed code, it REFUSES the signup rather than sell at full price in silence: the
+    // join page's terms have just told this person the lower price. An offer that is over, or a
+    // first payment after its end, is not a refusal; it is simply not given.
+    if (!discountCode) {
+      const nowSeconds = Math.floor(Date.now() / 1000);
+      const product = typeof price.product === 'object' ? price.product : null;
+      const plan = planIntroOffer({ metadata: product?.metadata, firstCharge: trialEnd, now: nowSeconds });
+      let problem = plan.action === 'refuse' ? plan.reason : null;
+      let introCoupon = null;
+      if (plan.action === 'apply') {
+        try {
+          introCoupon = await stripe.coupons.retrieve(plan.couponId, { expand: ['applies_to'] });
+          problem = introCouponProblem({ coupon: introCoupon, plan, productId, currency, now: nowSeconds });
+        } catch (err) {
+          problem = `coupon ${plan.couponId} could not be read: ${err.message}`;
+        }
+      }
+      if (problem) {
+        console.error(`[intro offer] ${choirName}: signup refused, ${problem}`);
+        return res.status(503).json({
+          error: "We couldn't set up this choir's introductory price just now. Please try again in a moment, or email sing@somevoices.co.uk and we'll sort it out.",
+          code: 'INTRO_OFFER_UNAVAILABLE',
+        });
+      }
+      if (plan.action === 'apply') {
+        sessionConfig.discounts = [{ coupon: introCoupon.id }];
+        // Shared object: lands on the session and on the subscription.
+        metadata.introOffer = `ends ${plan.endsOn}; ${plan.payments} payment(s); ${plan.months}-month coupon`;
+        const intro = introCopy({ coupon: introCoupon, plan, monthlyPrice: price.unit_amount });
+        if (intro) {
+          sessionConfig.custom_text.submit.message = submitMessage({ ...copy, intro });
+          const initial = sessionConfig.line_items.find((l) => l.price_data);
+          if (initial) initial.price_data.product_data.description = initialPaymentDescription({ ...copy, intro });
+        }
+        console.log(`[intro offer] ${choirName}: ${plan.months}-month coupon ${introCoupon.id}, ${plan.payments} payment(s) before ${plan.endsOn}`);
+      } else {
+        console.log(`[intro offer] ${choirName}: ${plan.reason}`);
       }
     }
 

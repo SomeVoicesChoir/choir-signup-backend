@@ -183,6 +183,32 @@ each charged a month before their choir had a rehearsal.
   ⚠️ `{Skip Next Month} = "Yes"` still adds 2 months here while the code adds 1; a skipped month
   is never charged up front, by design.
 
+- **A choir's introductory price (Dec 2026, `lib/introOffer.js`).** A fixed amount off every monthly
+  payment raised before a set date, given at checkout to everybody who joins that choir and types
+  no code (Tuesday Melbourne: A$10 off, A$80 a month, for payments before 1 July 2027).
+  - **The offer lives on the choir's Stripe PRODUCT**: `metadata.sv_intro_ends` (`2027-07-01`) and
+    `metadata.sv_intro_coupons` (`1:abc,2:def`, months → coupon). The amount is the coupons' own
+    `amount_off`. Made, and taken off again, by `scripts/create-intro-offer.mjs` (dry run unless
+    `--write`; `--test` for Stripe's test mode). sv-app reads the same keys for the join terms.
+  - **The months are solved for each joiner** so the discount covers exactly their payments before
+    the end date. Stripe has no "discount until a date"; a repeating coupon runs whole months from
+    signup and covers invoices raised strictly before its end. Stripe's own pay page then says the
+    true thing ("A$10.00 off next 5 billing cycles", "Then A$90.00 per month after coupon
+    expires"), and Stripe ends it without a job of ours. Measured on test clocks, 11 Dec 2026:
+    A$3 on the day, A$80 from February to June, A$90 in July, for both billing days.
+  - ⚠️ **It refuses the signup (503) rather than sell at full price in silence** when an offer is
+    on the product but can't be given exactly (unreadable metadata, a missing or wrong coupon).
+    An offer that is over, or a first payment after its end, is simply not given.
+  - ⚠️ **A typed code stands in its place**: Checkout takes one discount.
+  - ⚠️ **Today's joining payment is not discounted.** The coupons name the membership product and
+    the joining line is ad-hoc. So a part-month or up-front month in `{Total Cost Initial Invoice}`
+    is still priced on the full monthly price; changing that is an Airtable formula change.
+  - ⚠️ A checkout opened on the day before a billing day and paid after midnight UTC gets one
+    more discounted payment than the page said. Never one fewer.
+  - sv-app's deferred-discount job must leave these coupons alone (it keeps a COUNT; this is a
+    DATE): it skips any coupon carrying `sv_intro_ends`.
+  - `npm run check:introoffer` (on `prebuild`) plays Stripe's rule for every joining hour.
+
 **The golden rule:** Both paths must agree. If the code pushes the first invoice further out, Airtable must charge enough in the initial payment to cover that period. The `< 3` day threshold in Airtable and the 48-hour check in code are aligned to ensure this.
 
 ### The 48-Hour Edge Case (Fixed April 2026)
