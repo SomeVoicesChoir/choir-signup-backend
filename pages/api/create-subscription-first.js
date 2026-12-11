@@ -3,7 +3,7 @@ import Stripe from 'stripe';
 import Airtable from 'airtable';
 import { resolveDiscountCode } from '../../lib/discountCodes.js';
 import { firstChargeFor } from '../../lib/firstCharge.js';
-import { codeOnFirstMonthly, initialPaymentDescription, submitMessage } from '../../lib/checkoutCopy.js';
+import { codeOnFirstMonthly, initialPaymentDescription, submitMessage, pushedPaymentMonth } from '../../lib/checkoutCopy.js';
 import { planIntroOffer, introCouponProblem, introCopy, planIntroJoining, introJoiningAmount } from '../../lib/introOffer.js';
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
@@ -170,7 +170,14 @@ export default async function handler(req, res) {
     });
 
     // Everything our two sentences on the checkout page are built from (lib/checkoutCopy.js).
-    const copy = { currency, amount, rehearsalPortion, activationFee, monthlyAmount, joinMonth, trialEndReadable };
+    // `pushedMonth`: a month taken up front two days before a billing day is that month's
+    // payment, not "the rest of" the month they joined in (wording only; null says it the old way).
+    const pushedMonth = pushedPaymentMonth({
+      willPush: record.fields['Will Push to Next Month'],
+      nextBillingDate: record.fields['Next Billing Date (Before Push)'],
+      trialEnd,
+    });
+    const copy = { currency, amount, rehearsalPortion, activationFee, monthlyAmount, joinMonth, trialEndReadable, pushedMonth };
 
     // Create a subscription session
     const sessionConfig = {

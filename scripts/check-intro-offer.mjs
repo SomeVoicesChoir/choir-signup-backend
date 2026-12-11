@@ -25,7 +25,7 @@ import {
   INTRO_ENDS_KEY, INTRO_COUPONS_KEY,
 } from '../lib/introOffer.js';
 import { firstChargeFor } from '../lib/firstCharge.js';
-import { initialPaymentDescription, submitMessage } from '../lib/checkoutCopy.js';
+import { initialPaymentDescription, submitMessage, pushedPaymentMonth } from '../lib/checkoutCopy.js';
 
 if (new Date(2027, 0, 1).getTimezoneOffset() !== 0) {
   console.error('check:introoffer must run with TZ=UTC (npm run check:introoffer).');
@@ -236,7 +236,7 @@ function airtableRow(nowSeconds, day) {
 }
 /** What a member already in pays for the month billed on `date`. */
 const memberPays = (date) => (date < ENDS ? FULL - OFF : FULL);
-const tiers = {}; let reducedTimes = 0, sweptJoining = 0;
+const tiers = {}; let reducedTimes = 0, sweptJoining = 0, namedMonth = 0, oldWay = 0;
 for (const day of [1, 15]) {
   for (let now = utc(2026, 11, 1); now < utc(2027, 6, 20); now += 3600) {
     const row = airtableRow(now, day);
@@ -261,6 +261,16 @@ for (const day of [1, 15]) {
     if (now >= ENDS) ok(charged === row.amount, `reduced after the offer ended: ${where}`);
     // Pushed joiners: the month paid up front and the monthly payments that follow cover every
     // billing date before the end once each, all at the introductory price.
+    if (row.willPush === 'Yes') {
+      // The page calls a pushed month "<Month> payment, taken today" (pushedPaymentMonth). With
+      // the real first-charge code: it names the month of the billing date that was skipped,
+      // and falls back to the old words only when the monthly payments were NOT moved past it.
+      const first = firstChargeFor({ billingDate: String(day), skipNextMonth: row.skip, firstTermAnchor: row.fta, now: new Date(now * 1000) }).trialEnd;
+      const named = pushedPaymentMonth({ willPush: row.willPush, nextBillingDate: new Date(row.nextBilling * 1000).toISOString(), trialEnd: first });
+      const want = new Date(row.nextBilling * 1000).toLocaleDateString('en-GB', { month: 'long', timeZone: 'UTC' });
+      if (first > row.nextBilling) { namedMonth += 1; ok(named === want, `pushed: the page names "${named}", the payment skipped is ${want}'s: ${where}`); }
+      else { oldWay += 1; ok(named === null, `monthly payments start on the pushed date itself, yet the page names "${named}": ${where}`); }
+    }
     if (row.willPush === 'Yes' && now < ENDS) {
       const { trialEnd } = firstChargeFor({ billingDate: String(day), skipNextMonth: row.skip, firstTermAnchor: row.fta, now: new Date(now * 1000) });
       if (trialEnd === addMonths(row.nextBilling, 1)) {
@@ -272,6 +282,7 @@ for (const day of [1, 15]) {
     }
   }
 }
+ok(namedMonth > 400 && oldWay <= 20, `pushed hours: ${namedMonth} named their month, ${oldWay} said the old way`);
 ok(tiers[2] > 0 && tiers[4] > 0 && tiers[5] > 0, `the sweep reduced a joining payment in tiers 2, 4 and 5 (${JSON.stringify(tiers)})`);
 const jan30 = airtableRow(utc(2027, 0, 30, 10), 1);
 eq('30 January, pays on the 1st: Airtable prices a month up front', [jan30.tier, jan30.amount], [2, 9300]);
@@ -291,4 +302,4 @@ eq('message, last weeks of the offer: today at A$80, monthly at the full price',
 eq('without the flag the sentences are as they were', [initialPaymentDescription(mid), submitMessage(mid)], [initialPaymentDescription({ ...mid, introJoining: false }), submitMessage({ ...mid, introJoining: false })]);
 
 if (failed) { console.error(`\ncheck:introoffer ✗ ${failed} failed, ${passed} passed`); process.exit(1); }
-console.log(`check:introoffer ✓ ${passed.toLocaleString('en-GB')} checks · ${swept.toLocaleString('en-GB')} joining hours, the offer given ${applied.toLocaleString('en-GB')} times with coupons of ${[...seenMonths].sort((a, b) => a - b).join(', ')} months · ${lateExtra.toLocaleString('en-GB')} where paying a day late gives one more discounted payment · joining payment: ${sweptJoining.toLocaleString('en-GB')} hours, brought down ${reducedTimes.toLocaleString('en-GB')} times (by tier ${JSON.stringify(tiers)})`);
+console.log(`check:introoffer ✓ ${passed.toLocaleString('en-GB')} checks · ${swept.toLocaleString('en-GB')} joining hours, the offer given ${applied.toLocaleString('en-GB')} times with coupons of ${[...seenMonths].sort((a, b) => a - b).join(', ')} months · ${lateExtra.toLocaleString('en-GB')} where paying a day late gives one more discounted payment · joining payment: ${sweptJoining.toLocaleString('en-GB')} hours, brought down ${reducedTimes.toLocaleString('en-GB')} times (by tier ${JSON.stringify(tiers)}) · pushed hours: ${namedMonth} name the month paid for, ${oldWay} on the 48-hour line say it the old way`);

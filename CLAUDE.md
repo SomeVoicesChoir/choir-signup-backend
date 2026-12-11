@@ -228,6 +228,15 @@ each charged a month before their choir had a rehearsal.
 
 **The golden rule:** Both paths must agree. If the code pushes the first invoice further out, Airtable must charge enough in the initial payment to cover that period. The `< 3` day threshold in Airtable and the 48-hour check in code are aligned to ensure this.
 
+**What the pay page calls that up-front month (Dec 2026, `pushedPaymentMonth` in `lib/checkoutCopy.js`).**
+A joiner on 30 January who pays on the 1st is charged a month today and their monthly payments
+start on 1 March: the money is their FEBRUARY payment, taken early. The page said "£30.00 for the
+rest of January" (two days). It now says "£30.00 for your February payment (taken today)", for
+every choir. Wording only: it needs `{Will Push to Next Month}` = "Yes", a readable
+`{Next Billing Date (Before Push)}`, and monthly payments that start AFTER that date; anything
+else is said the old way. `check:checkoutcopy` pins the sentences, `check:introoffer` ties the
+month named to the real first-charge code over every pushed hour.
+
 ### The 48-Hour Edge Case (Fixed April 2026)
 **Stripe requires `trial_end` to be at least 48 hours in the future.**
 

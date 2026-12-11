@@ -6,8 +6,10 @@
  *  2. Only a fixed amount off, once, scoped to THIS choir's product changes them, and then they
  *     quote the real first monthly payment.
  *  3. Every other coupon shape, and a coupon whose `applies_to` was not read, changes nothing.
+ *  5. A month taken up front two days before a billing day is called that month's payment,
+ *     and only then; every other joiner still reads "the rest of <month>".
  */
-import { codeOnFirstMonthly, initialPaymentDescription, submitMessage } from '../lib/checkoutCopy.js';
+import { codeOnFirstMonthly, initialPaymentDescription, submitMessage, pushedPaymentMonth } from '../lib/checkoutCopy.js';
 
 let passed = 0, failed = 0;
 const eq = (name, got, want) => {
@@ -96,6 +98,49 @@ eq('the currency is matched whatever its case', submitMessage({ ...aud, currency
 eq('gbp is still pounds', initialPaymentDescription({ ...aud, currency: 'gbp' }).startsWith('One-off £3.00'), true);
 const chf = submitMessage({ ...aud, currency: 'chf' });
 eq('a currency with no sign listed shows its code, never a pound sign', [chf.includes('CHF 3.00') && chf.includes('CHF 90.00'), /[£€]|A\$/.test(chf)], [true, false]);
+
+// ── 5. a month taken up front is that month's payment ────────────────────────
+const sec = (iso) => Date.parse(iso) / 1000;
+const pushedRow = { willPush: 'Yes', nextBillingDate: '2027-02-01T00:00:00.000Z', trialEnd: sec('2027-03-01T00:00:00.000Z') };
+eq('joins 30 January, pays on the 1st: it is the February payment', pushedPaymentMonth(pushedRow), 'February');
+eq('joins 14 June, pays on the 15th: the June payment', pushedPaymentMonth({ willPush: 'Yes', nextBillingDate: '2027-06-15T00:00:00.000Z', trialEnd: sec('2027-07-15T00:00:00.000Z') }), 'June');
+eq('joins 30 December: the January payment', pushedPaymentMonth({ willPush: 'Yes', nextBillingDate: '2027-01-01T00:00:00.000Z', trialEnd: sec('2027-02-01T00:00:00.000Z') }), 'January');
+eq('the month is read in UTC, like the billing date', pushedPaymentMonth({ ...pushedRow, nextBillingDate: '2027-02-01T00:00:00.000Z' }), 'February');
+for (const [label, row] of [
+  ['not pushed', { ...pushedRow, willPush: 'No' }],
+  ['the push field unreadable', { ...pushedRow, willPush: { error: '#ERROR!' } }],
+  ['no billing date', { ...pushedRow, nextBillingDate: undefined }],
+  ['an errored billing date', { ...pushedRow, nextBillingDate: { error: '#ERROR!' } }],
+  ['a billing date that is not one', { ...pushedRow, nextBillingDate: 'soon' }],
+  ['monthly payments start ON that date (it was not skipped)', { ...pushedRow, trialEnd: sec('2027-02-01T00:00:00.000Z') }],
+  ['monthly payments start before it', { ...pushedRow, trialEnd: sec('2027-01-15T00:00:00.000Z') }],
+  ['no first payment date', { ...pushedRow, trialEnd: NaN }],
+]) eq(`says it the old way: ${label}`, pushedPaymentMonth(row), null);
+
+const gbpPushed = { currency: 'gbp', amount: 3150, rehearsalPortion: 3000, activationFee: 150, monthlyAmount: 3000, joinMonth: 'January', trialEndReadable: '1 March 2027', pushedMonth: 'February' };
+eq('pushed: description names the payment',
+  initialPaymentDescription(gbpPushed),
+  'Your February payment, taken today: £30.00, plus a one-off £1.50 activation fee.');
+eq('pushed: message names the payment',
+  submitMessage(gbpPushed),
+  'You\'ll pay £31.50 today — £30.00 for your February payment (taken today), plus a one-off £1.50 activation fee. Your £30.00 monthly payments then start on 1 March 2027. Stripe shows that gap as "free" above — it isn\'t a free trial, just the wait until your first monthly payment date.');
+const audPushed = { ...aud, amount: 8300, rehearsalPortion: 8000, joinMonth: 'January', trialEndReadable: '1 March 2027', pushedMonth: 'February', introJoining: true };
+const audIntro = { amountOff: 1000, introMonthly: 8000, fullMonthly: 9000, payments: 4, until: 'until the end of June 2027' };
+eq('pushed, at an introductory price: description',
+  initialPaymentDescription({ ...audPushed, intro: audIntro }),
+  'Your February payment, taken today: A$80.00 at our introductory price, plus a one-off A$3.00 activation fee.');
+eq('pushed, at an introductory price: message',
+  submitMessage({ ...audPushed, intro: audIntro }),
+  'You\'ll pay A$83.00 today — A$80.00 for your February payment (taken today, at our introductory price), plus a one-off A$3.00 activation fee. Your monthly payments then start on 1 March 2027: A$80.00 a month until the end of June 2027 (our introductory price), then A$90.00 a month. Stripe shows that gap as "free" above — it isn\'t a free trial, just the wait until your first monthly payment date.');
+eq('pushed, with a code: the monthly sentence is the code\'s', submitMessage({ ...gbpPushed, code: { amountOff: 1000, firstMonthly: 2000, monthlyPrice: 3000 } }).includes('£30.00 for your February payment (taken today), plus a one-off £1.50 activation fee. Your monthly payments then start on 1 March 2027: £20.00 for the first one'), true);
+for (const text of [initialPaymentDescription(gbpPushed), submitMessage(gbpPushed), initialPaymentDescription({ ...audPushed, intro: audIntro }), submitMessage({ ...audPushed, intro: audIntro })]) {
+  eq('pushed: nothing is called "the rest of" a month', /the rest of/.test(text), false);
+}
+eq('a month named with only the fee due changes nothing', [initialPaymentDescription({ ...aud, pushedMonth: 'February' }), submitMessage({ ...aud, pushedMonth: 'February' })], [initialPaymentDescription(aud), submitMessage(aud)]);
+for (const c of shapes) {
+  eq(`no pushed month: unchanged (${c.currency} ${c.amount})`, [initialPaymentDescription({ ...c, pushedMonth: null }), submitMessage({ ...c, pushedMonth: null })], [legacy(c).description, legacy(c).message]);
+}
+eq('pushed message stays inside Stripe\'s 1200 characters', submitMessage({ ...audPushed, intro: audIntro }).length <= 1200, true);
 
 if (failed) { console.error(`\ncheck:checkoutcopy ✗ ${failed} failed, ${passed} passed`); process.exit(1); }
 console.log(`check:checkoutcopy ✓ ${passed} cases`);
